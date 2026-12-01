@@ -45,6 +45,13 @@ const CASH_CUSTODIAN_ASSIGNMENT_INCLUDE = {
 
 const OUT_TYPES = new Set(["CASH_OUT", "ADJUSTMENT_OUT"]);
 const IN_TYPES = new Set(["CASH_IN", "ADJUSTMENT_IN"]);
+const CASH_IN_TYPES = new Set([
+  "CASH_IN",
+  "ADJUSTMENT_IN",
+  "SALE_PAYMENT",
+  "CREDIT_COLLECTION",
+  "SERVICE_PAYMENT",
+]);
 
 const isSuperOwner = (actor) => actor.role === "SUPER_OWNER";
 
@@ -693,6 +700,34 @@ const getCashTransactions = async (actor, cashBoxId, query = {}) => {
     where.source = query.source;
   }
 
+  if (query.dateFrom || query.dateTo) {
+    where.transactionDate = {};
+
+    if (query.dateFrom) {
+      const dateFrom = new Date(query.dateFrom);
+
+      if (Number.isNaN(dateFrom.getTime())) {
+        const error = new Error("INVALID_DATE_FROM");
+        error.statusCode = 400;
+        throw error;
+      }
+
+      where.transactionDate.gte = dateFrom;
+    }
+
+    if (query.dateTo) {
+      const dateTo = new Date(query.dateTo);
+
+      if (Number.isNaN(dateTo.getTime())) {
+        const error = new Error("INVALID_DATE_TO");
+        error.statusCode = 400;
+        throw error;
+      }
+
+      where.transactionDate.lte = dateTo;
+    }
+  }
+
   if (query.search) {
     where.OR = [
       {
@@ -722,7 +757,12 @@ const getCashTransactions = async (actor, cashBoxId, query = {}) => {
     ];
   }
 
-  const [data, total] = await Promise.all([
+  const summaryWhere = {
+    ...where,
+    status: "POSTED",
+  };
+
+  const [data, total, postedForSummary] = await Promise.all([
     prisma.cashTransaction.findMany({
       where,
       include: CASH_TRANSACTION_INCLUDE,
@@ -735,7 +775,34 @@ const getCashTransactions = async (actor, cashBoxId, query = {}) => {
     prisma.cashTransaction.count({
       where,
     }),
+    prisma.cashTransaction.findMany({
+      where: summaryWhere,
+      select: {
+        type: true,
+        amount: true,
+        description: true,
+      },
+    }),
   ]);
+
+  let totalInflow = 0;
+  let totalOutflow = 0;
+  let totalExpenses = 0;
+  let totalDepositedBank = 0;
+
+  for (const tx of postedForSummary) {
+    const amt = Number(tx.amount || 0);
+    if (CASH_IN_TYPES.has(tx.type)) {
+      totalInflow += amt;
+    } else {
+      totalOutflow += amt;
+      if (tx.description?.startsWith("[EXPENSE:")) {
+        totalExpenses += amt;
+      } else if (tx.description?.startsWith("[BANK DEPOSIT")) {
+        totalDepositedBank += amt;
+      }
+    }
+  }
 
   return {
     data,
@@ -744,6 +811,12 @@ const getCashTransactions = async (actor, cashBoxId, query = {}) => {
       limit,
       total,
       totalPages: Math.ceil(total / limit),
+    },
+    summary: {
+      totalInflow,
+      totalOutflow,
+      totalExpenses,
+      totalDepositedBank,
     },
   };
 };

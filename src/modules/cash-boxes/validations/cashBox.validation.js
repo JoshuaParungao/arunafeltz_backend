@@ -72,6 +72,8 @@ const listCashTransactionsSchema = z.object({
     status: z.enum(cashTransactionStatusValues).optional(),
     source: z.enum(cashTransactionSourceValues).optional(),
     search: z.string().trim().optional(),
+    dateFrom: z.string().trim().min(1).optional(),
+    dateTo: z.string().trim().min(1).optional(),
     page: z.coerce.number().int().positive().optional(),
     limit: z.coerce.number().int().positive().max(500).optional(),
   }),
