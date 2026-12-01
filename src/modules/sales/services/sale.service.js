@@ -1886,6 +1886,29 @@ const getSales = async (actor, query) => {
             },
           },
         },
+        returnRequests: {
+          where: {
+            status: "COMPLETED",
+          },
+          orderBy: [{ completedAt: "desc" }, { id: "desc" }],
+          select: {
+            id: true,
+            returnCode: true,
+            status: true,
+            refundMethod: true,
+            totalRefundAmount: true,
+            completedAt: true,
+            items: {
+              select: {
+                id: true,
+                saleItemId: true,
+                quantity: true,
+                unitRefundAmount: true,
+                lineRefundAmount: true,
+              },
+            },
+          },
+        },
         _count: {
           select: {
             items: true,

@@ -48,7 +48,7 @@ const getSalesSettlementReport = async (actor, query = {}) => {
 
   const where = {
     status: {
-      not: "CANCELLED",
+      notIn: ["CANCELLED", "REFUNDED"],
     },
   };
 
@@ -81,6 +81,21 @@ const getSalesSettlementReport = async (actor, query = {}) => {
           amount: true,
           referenceNo: true,
           paidAt: true,
+        },
+      },
+      returnRequests: {
+        where: { status: "COMPLETED" },
+        select: {
+          id: true,
+          refundMethod: true,
+          totalRefundAmount: true,
+          items: {
+            select: {
+              saleItemId: true,
+              quantity: true,
+              lineRefundAmount: true,
+            },
+          },
         },
       },
       creditAccount: {
@@ -133,12 +148,31 @@ const getSalesSettlementReport = async (actor, query = {}) => {
       continue;
     }
 
-    const gross = Number(sale.grandTotal || 0);
+    const completedReturns = sale.returnRequests || [];
+    const totalRefundAmount = completedReturns.reduce(
+      (sum, req) => sum + Number(req.totalRefundAmount || 0),
+      0
+    );
+    const returnedQtyBySaleItem = new Map();
+    for (const req of completedReturns) {
+      for (const rItem of req.items || []) {
+        if (!rItem.saleItemId) continue;
+        returnedQtyBySaleItem.set(
+          rItem.saleItemId,
+          (returnedQtyBySaleItem.get(rItem.saleItemId) || 0) + Number(rItem.quantity || 0)
+        );
+      }
+    }
+
+    const gross = Math.max(0, Number(sale.grandTotal || 0) - totalRefundAmount);
     let base = 0;
     let markup = 0;
 
     for (const it of sale.items) {
-      const qty = Number(it.quantity || 1);
+      const origQty = Number(it.quantity || 1);
+      const returnedQty = Math.min(Math.max(returnedQtyBySaleItem.get(it.id) || 0, 0), origQty);
+      const qty = Math.max(0, origQty - returnedQty);
+      if (qty <= 0) continue;
       const unitP = Number(it.unitPrice || 0);
       const baseP = Number(it.baseUnitPriceSnapshot || unitP);
       base += baseP * qty;
@@ -172,7 +206,8 @@ const getSalesSettlementReport = async (actor, query = {}) => {
       arSalesCount += 1;
       arSalesVolume += gross;
     } else {
-      collected = Number(sale.amountPaid || gross);
+      const rawPaid = Number(sale.amountPaid || Number(sale.grandTotal || 0));
+      collected = Math.max(0, rawPaid - totalRefundAmount);
       cashSalesCount += 1;
       cashSalesVolume += gross;
       const primaryPayment = (sale.payments || [])[0];
