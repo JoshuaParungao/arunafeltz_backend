@@ -33,6 +33,7 @@ const inventoryOverviewSchema = z.object({
     categoryId: z.string().trim().min(1, "Category cannot be empty").optional(),
     status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
     lowStockOnly: z.enum(["true", "false"]).optional(),
+    stockLevel: z.enum(["IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK"]).optional(),
   }),
 });
 

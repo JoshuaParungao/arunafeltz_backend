@@ -57,6 +57,9 @@ const getInventoryOverview = async (actor, query) => {
   const search = query.search ? String(query.search).trim() : "";
   const searchTokens = search ? search.split(/\s+/).filter(Boolean) : [];
   const lowStockOnly = parseBoolean(query.lowStockOnly);
+  const requestedStockLevel = query.stockLevel
+    ? String(query.stockLevel).trim().toUpperCase()
+    : undefined;
 
   let categoryCondition = query.categoryId;
   if (query.categoryId) {
@@ -113,10 +116,11 @@ const getInventoryOverview = async (actor, query) => {
 
   const { page, limit, skip } = parsePagination(query);
 
-  const requiresLowStockFiltering = lowStockOnly === true;
+  const requiresStockLevelFiltering =
+    Boolean(requestedStockLevel) || lowStockOnly === true;
 
   const [unfilteredTotalItems, items] = await Promise.all([
-    requiresLowStockFiltering ? Promise.resolve(null) : prisma.item.count({ where }),
+    requiresStockLevelFiltering ? Promise.resolve(null) : prisma.item.count({ where }),
     prisma.item.findMany({
       where,
       orderBy: [
@@ -132,7 +136,7 @@ const getInventoryOverview = async (actor, query) => {
           itemCode: "asc",
         },
       ],
-      ...(!requiresLowStockFiltering ? { skip, take: limit } : {}),
+      ...(!requiresStockLevelFiltering ? { skip, take: limit } : {}),
       select: {
         id: true,
         itemCode: true,
@@ -210,6 +214,13 @@ const getInventoryOverview = async (actor, query) => {
 
     const reorderLevel = Number(item.reorderLevel || 0);
     const minimumStock = Number(item.minimumStock || 0);
+    const isOutOfStock = quantityAvailable <= 0;
+    const isLowStock = reorderLevel > 0 ? quantityAvailable <= reorderLevel : false;
+    const stockLevel = isOutOfStock
+      ? "OUT_OF_STOCK"
+      : reorderLevel > 0 && quantityAvailable <= reorderLevel
+        ? "LOW_STOCK"
+        : "IN_STOCK";
 
     return {
       id: item.id,
@@ -227,19 +238,22 @@ const getInventoryOverview = async (actor, query) => {
       serialCounts,
       minimumStock,
       reorderLevel,
-      isLowStock: reorderLevel > 0 ? quantityAvailable <= reorderLevel : false,
+      isLowStock,
+      stockLevel,
     };
   });
 
-  if (requiresLowStockFiltering) {
+  if (requestedStockLevel) {
+    data = data.filter((item) => item.stockLevel === requestedStockLevel);
+  } else if (lowStockOnly === true) {
     data = data.filter((item) => item.isLowStock);
   }
 
-  const totalItems = requiresLowStockFiltering
+  const totalItems = requiresStockLevelFiltering
     ? data.length
     : unfilteredTotalItems;
 
-  if (requiresLowStockFiltering) {
+  if (requiresStockLevelFiltering) {
     data = data.slice(skip, skip + limit);
   }
 
