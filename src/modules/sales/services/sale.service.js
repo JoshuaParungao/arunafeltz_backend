@@ -3670,7 +3670,7 @@ const swapSaleSerial = async (actor, saleId, { saleItemId, newSerialNumber, reas
           batchId: saleItem.batchId,
           serialNumber: normalizedNewSerial,
           status: "SOLD",
-          remarks: `Swapped onto sale ${sale.saleCode}`,
+          remarks: `Swapped onto sale ${sale.receiptCode}`,
           createdById: actor.id,
           updatedById: actor.id,
         },
@@ -3682,7 +3682,7 @@ const swapSaleSerial = async (actor, saleId, { saleItemId, newSerialNumber, reas
         where: { id: oldSerial.id },
         data: {
           status: "AVAILABLE",
-          remarks: `Reverted from sale ${sale.saleCode} via serial swap`,
+          remarks: `Reverted from sale ${sale.receiptCode} via serial swap`,
           updatedById: actor.id,
         },
       });
@@ -3699,22 +3699,27 @@ const swapSaleSerial = async (actor, saleId, { saleItemId, newSerialNumber, reas
       },
     });
 
-    await tx.auditLog.create({
-      data: {
+    await createAuditLog(
+      {
+        actor,
         branchId: sale.branchId,
-        userId: actor.id,
         action: "SALE_SERIAL_SWAPPED",
-        resourceType: "SALE",
-        resourceId: sale.id,
-        details: JSON.stringify({
-          saleCode: sale.saleCode,
+        entityType: "Sale",
+        entityId: sale.id,
+        description: `Swapped serial on sale ${sale.receiptCode} from ${oldSerial?.serialNumber || "N/A"} to ${normalizedNewSerial}`,
+        metadata: {
+          receiptCode: sale.receiptCode,
           saleItemId: saleItem.id,
+          itemId: saleItem.itemId,
+          oldSerialId: oldSerial?.id || null,
           oldSerial: oldSerial?.serialNumber || null,
+          newSerialId: newSerial.id,
           newSerial: normalizedNewSerial,
           reason: reason || "Serial corrected by user",
-        }),
+        },
       },
-    });
+      tx
+    );
 
     return updatedSaleItem;
   });
