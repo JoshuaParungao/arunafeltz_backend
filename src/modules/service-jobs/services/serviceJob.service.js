@@ -909,15 +909,28 @@ const calculateServiceSettlementSnapshot = (serviceJob) => {
     const invCode = match[1];
     if (!billedInvoices.includes(invCode)) {
       billedInvoices.push(invCode);
-    }
-    if (match[2]) {
-      posBilledAmount += Number(match[2]);
-    } else {
-      hasPosTagWithoutAmount = true;
+      if (match[2]) {
+        posBilledAmount += Number(match[2]);
+      } else {
+        hasPosTagWithoutAmount = true;
+      }
     }
   }
 
-  const legacyMatch = (serviceJob.releaseNotes || "").match(/via POS invoice\s*([A-Za-z0-9_-]+)/i);
+  const releaseInvoiceRegex = /\(Invoice\s*#?([A-Za-z0-9_-]+)(?:\s+Amount:\s*([\d.]+))?\)/gi;
+  for (const match of [...(serviceJob.releaseNotes || "").matchAll(releaseInvoiceRegex)]) {
+    const invCode = match[1];
+    if (!billedInvoices.includes(invCode)) {
+      billedInvoices.push(invCode);
+      if (match[2]) {
+        posBilledAmount += Number(match[2]);
+      } else {
+        hasPosTagWithoutAmount = true;
+      }
+    }
+  }
+
+  const legacyMatch = (serviceJob.releaseNotes || "").match(/via POS invoice\s*#?([A-Za-z0-9_-]+)/i);
   if (legacyMatch && !billedInvoices.includes(legacyMatch[1])) {
     billedInvoices.push(legacyMatch[1]);
     hasPosTagWithoutAmount = true;
@@ -2577,7 +2590,21 @@ const releaseServiceJob = async (
     }
 
     if (payload.serviceNotes !== undefined) {
-      updateData.serviceNotes = payload.serviceNotes || null;
+      let nextNotes = payload.serviceNotes || "";
+      const existingPosTags =
+        (serviceJob.serviceNotes || "").match(/\[BILLED IN POS:[^\]]*\]/gi) ||
+        [];
+      if (existingPosTags.length > 0) {
+        const missingTags = existingPosTags.filter(
+          (tag) => !nextNotes.toLowerCase().includes(tag.toLowerCase())
+        );
+        if (missingTags.length > 0) {
+          nextNotes = nextNotes.trim()
+            ? `${nextNotes.trim()}\n\n${missingTags.join("\n")}`
+            : missingTags.join("\n");
+        }
+      }
+      updateData.serviceNotes = nextNotes || null;
     }
 
     if (isCompletedOutcome) {
@@ -2768,7 +2795,21 @@ const updateServiceJobStatus = async (
     }
 
     if (payload.serviceNotes !== undefined) {
-      updateData.serviceNotes = payload.serviceNotes || null;
+      let nextNotes = payload.serviceNotes || "";
+      const existingPosTags =
+        (serviceJob.serviceNotes || "").match(/\[BILLED IN POS:[^\]]*\]/gi) ||
+        [];
+      if (existingPosTags.length > 0) {
+        const missingTags = existingPosTags.filter(
+          (tag) => !nextNotes.toLowerCase().includes(tag.toLowerCase())
+        );
+        if (missingTags.length > 0) {
+          nextNotes = nextNotes.trim()
+            ? `${nextNotes.trim()}\n\n${missingTags.join("\n")}`
+            : missingTags.join("\n");
+        }
+      }
+      updateData.serviceNotes = nextNotes || null;
     }
 
     const hasPricingPayload = [
