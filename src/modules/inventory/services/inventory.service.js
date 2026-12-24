@@ -2,6 +2,7 @@ const prisma = require("../../../config/prisma");
 
 const { createAuditLog } = require("../../../utils/auditLogger");
 const { parseTransactionDate } = require("../../../utils/businessDate");
+const { canViewInventoryCost } = require("../utils/inventoryVisibilityPolicy");
 
 const isSuperOwner = (actor) => actor && actor.role === "SUPER_OWNER";
 
@@ -118,6 +119,7 @@ const getInventoryOverview = async (actor, query) => {
 
   const requiresStockLevelFiltering =
     Boolean(requestedStockLevel) || lowStockOnly === true;
+  const includeCost = canViewInventoryCost(actor);
 
   const [unfilteredTotalItems, items] = await Promise.all([
     requiresStockLevelFiltering ? Promise.resolve(null) : prisma.item.count({ where }),
@@ -143,6 +145,8 @@ const getInventoryOverview = async (actor, query) => {
         itemName: true,
         status: true,
         isSerialized: true,
+        price1: true,
+        ...(includeCost ? { costPrice: true } : {}),
         minimumStock: true,
         reorderLevel: true,
         branch: {
@@ -180,6 +184,7 @@ const getInventoryOverview = async (actor, query) => {
             batchCode: true,
             quantityIn: true,
             quantityAvailable: true,
+            ...(includeCost ? { unitCost: true } : {}),
             supplierName: true,
             referenceNo: true,
             status: true,
@@ -214,6 +219,7 @@ const getInventoryOverview = async (actor, query) => {
 
     const reorderLevel = Number(item.reorderLevel || 0);
     const minimumStock = Number(item.minimumStock || 0);
+    const price1 = Number(item.price1 || 0);
     const isOutOfStock = quantityAvailable <= 0;
     const isLowStock = reorderLevel > 0 ? quantityAvailable <= reorderLevel : false;
     const stockLevel = isOutOfStock
@@ -222,12 +228,36 @@ const getInventoryOverview = async (actor, query) => {
         ? "LOW_STOCK"
         : "IN_STOCK";
 
+    let costFields = {};
+    if (includeCost) {
+      const itemCostPrice = Number(item.costPrice || 0);
+      let totalCostValuation = 0;
+      for (const batch of item.inventoryBatches) {
+        const batchAvail = Number(batch.quantityAvailable || 0);
+        if (batchAvail <= 0) continue;
+        const batchUnitCost = Number(batch.unitCost || 0);
+        const effectiveBatchCost = batchUnitCost > 0 ? batchUnitCost : itemCostPrice;
+        totalCostValuation += batchAvail * effectiveBatchCost;
+      }
+      totalCostValuation = Math.round(totalCostValuation * 100) / 100;
+      const effectiveCostPrice =
+        quantityAvailable > 0 && totalCostValuation > 0
+          ? Math.round((totalCostValuation / quantityAvailable) * 100) / 100
+          : itemCostPrice;
+      costFields = {
+        costPrice: effectiveCostPrice,
+        totalCostValuation,
+      };
+    }
+
     return {
       id: item.id,
       itemCode: item.itemCode,
       itemName: item.itemName,
       status: item.status,
       isSerialized: item.isSerialized,
+      price1,
+      ...costFields,
       branch: item.branch,
       category: item.category,
       unit: item.unit,
