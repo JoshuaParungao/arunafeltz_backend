@@ -53,6 +53,18 @@ const normalizeOptionalString = (value) => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const normalizeCompareText = (value) =>
+  String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+const normalizeComparePhone = (value) => {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (!digits || /^0+$/.test(digits)) return "";
+  return digits;
+};
+
 const getActorBranchIdForCreate = (actor, requestedBranchId) => {
   if (!actor) {
     throw new AppError("Authentication required", 401, "AUTHENTICATION_REQUIRED");
@@ -250,6 +262,44 @@ const createCustomer = async (payload, actor) => {
   const branchId = getActorBranchIdForCreate(actor, payload.branchId);
   const branch = await getActiveBranchOrThrow(branchId);
 
+  const normalizedFullName = payload.fullName.trim().replace(/\s+/g, " ");
+  const normalizedMobile = normalizeOptionalString(payload.mobileNumber);
+  const targetNameKey = normalizeCompareText(normalizedFullName);
+  const targetPhoneKey = normalizeComparePhone(normalizedMobile);
+
+  const existingCandidates = await prisma.customer.findMany({
+    where: {
+      branchId: branch.id,
+      status: "ACTIVE",
+      fullName: {
+        equals: normalizedFullName,
+        mode: "insensitive",
+      },
+    },
+    select: {
+      id: true,
+      customerCode: true,
+      fullName: true,
+      mobileNumber: true,
+    },
+    take: 25,
+  });
+
+  const exactDuplicate = existingCandidates.find((existing) => {
+    if (normalizeCompareText(existing.fullName) !== targetNameKey) {
+      return false;
+    }
+    return normalizeComparePhone(existing.mobileNumber) === targetPhoneKey;
+  });
+
+  if (exactDuplicate) {
+    throw new AppError(
+      `Customer "${exactDuplicate.fullName}" already exists in this branch (${exactDuplicate.customerCode}). Please select the existing record instead of creating a duplicate.`,
+      409,
+      "CUSTOMER_ALREADY_EXISTS"
+    );
+  }
+
   const customerCode = payload.customerCode
     ? payload.customerCode.trim().toUpperCase()
     : await generateCustomerCode(branch);
@@ -259,8 +309,8 @@ const createCustomer = async (payload, actor) => {
   return prisma.customer.create({
     data: {
       customerCode,
-      fullName: payload.fullName.trim(),
-      mobileNumber: normalizeOptionalString(payload.mobileNumber),
+      fullName: normalizedFullName,
+      mobileNumber: normalizedMobile,
       email: normalizeOptionalString(payload.email),
       address: normalizeOptionalString(payload.address),
       companyName: normalizeOptionalString(payload.companyName),
