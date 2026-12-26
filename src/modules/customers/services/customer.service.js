@@ -471,6 +471,7 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
         id: true,
         quotationCode: true,
         title: true,
+        notes: true,
         status: true,
         subtotal: true,
         totalDiscount: true,
@@ -482,10 +483,38 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
         convertedAt: true,
         cancelledAt: true,
         createdAt: true,
+        branch: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            address: true,
+            contactNo: true,
+          },
+        },
+        customer: {
+          select: {
+            id: true,
+            customerCode: true,
+            fullName: true,
+            mobileNumber: true,
+            email: true,
+            address: true,
+            companyName: true,
+          },
+        },
         preparedBy: {
           select: {
             id: true,
+            username: true,
             fullName: true,
+          },
+        },
+        serviceDoneBy: {
+          select: {
+            id: true,
+            fullName: true,
+            role: true,
           },
         },
         items: {
@@ -639,20 +668,59 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
         id: true,
         jobCode: true,
         jobTitle: true,
+        repairType: true,
         deviceDescription: true,
         problemDescription: true,
         diagnosis: true,
         serviceNotes: true,
+        customerNameSnapshot: true,
+        customerContactSnapshot: true,
+        accessoriesReceived: true,
+        receivingRemarks: true,
         serialNumber: true,
         isQuickService: true,
+        baseServiceCharge: true,
         finalServiceCharge: true,
         status: true,
         releaseOutcome: true,
+        releaseNotes: true,
         receivedAt: true,
         startedAt: true,
         completedAt: true,
         releasedAt: true,
+        branch: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            address: true,
+            contactNo: true,
+          },
+        },
+        customer: {
+          select: {
+            id: true,
+            customerCode: true,
+            fullName: true,
+            mobileNumber: true,
+            email: true,
+            address: true,
+            companyName: true,
+          },
+        },
         assignedTechnician: {
+          select: {
+            id: true,
+            fullName: true,
+          },
+        },
+        serviceDoneBy: {
+          select: {
+            id: true,
+            fullName: true,
+          },
+        },
+        releasedBy: {
           select: {
             id: true,
             fullName: true,
