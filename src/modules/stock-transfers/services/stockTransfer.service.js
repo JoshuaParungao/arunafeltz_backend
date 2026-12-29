@@ -3159,6 +3159,7 @@ const updateStockTransferStatusById = async (stockTransferId, payload, actor) =>
                   itemId: transferItem.itemId,
                   status: "ACTIVE",
                   quantityAvailable: { gt: 0 },
+                  ...(transferItem.fromBatchId ? { id: transferItem.fromBatchId } : {}),
                 },
                 orderBy: [
                   { receivedAt: "asc" },
@@ -3174,7 +3175,12 @@ const updateStockTransferStatusById = async (stockTransferId, payload, actor) =>
                 );
               }
 
-              const targetBatch = availableBatches[0];
+              const usedCountByBatch = new Map();
+              for (const s of validSerials) {
+                if (s.batchId) {
+                  usedCountByBatch.set(s.batchId, (usedCountByBatch.get(s.batchId) || 0) + 1);
+                }
+              }
 
               for (const newSerial of newSerialNumbers) {
                 const existingSerial = await tx.itemSerial.findFirst({
@@ -3198,6 +3204,12 @@ const updateStockTransferStatusById = async (stockTransferId, payload, actor) =>
                   ) {
                     if (!validSerials.some((s) => s.id === existingSerial.id)) {
                       validSerials.push(existingSerial);
+                      if (existingSerial.batchId) {
+                        usedCountByBatch.set(
+                          existingSerial.batchId,
+                          (usedCountByBatch.get(existingSerial.batchId) || 0) + 1
+                        );
+                      }
                       continue;
                     }
                   }
@@ -3217,6 +3229,18 @@ const updateStockTransferStatusById = async (stockTransferId, payload, actor) =>
                   );
                 }
 
+                const targetBatch = availableBatches.find(
+                  (batch) => Number(batch.quantityAvailable) - (usedCountByBatch.get(batch.id) || 0) > 0
+                );
+
+                if (!targetBatch) {
+                  throw new AppError(
+                    `Insufficient active batch quantity in source branch to register new serial "${newSerial}" for item ${transferItem.item.itemName}`,
+                    400,
+                    "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
+                  );
+                }
+
                 const createdSerial = await tx.itemSerial.create({
                   data: {
                     serialNumber: newSerial.trim(),
@@ -3229,6 +3253,7 @@ const updateStockTransferStatusById = async (stockTransferId, payload, actor) =>
                   },
                 });
 
+                usedCountByBatch.set(targetBatch.id, (usedCountByBatch.get(targetBatch.id) || 0) + 1);
                 validSerials.push(createdSerial);
               }
             }
@@ -3517,6 +3542,7 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
                 itemId: transferItem.itemId,
                 status: "ACTIVE",
                 quantityAvailable: { gt: 0 },
+                ...(transferItem.fromBatchId ? { id: transferItem.fromBatchId } : {}),
               },
               orderBy: [
                 { receivedAt: "asc" },
@@ -3532,7 +3558,12 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
               );
             }
 
-            const targetBatch = availableBatches[0];
+            const usedCountByBatch = new Map();
+            for (const s of validSerials) {
+              if (s.batchId) {
+                usedCountByBatch.set(s.batchId, (usedCountByBatch.get(s.batchId) || 0) + 1);
+              }
+            }
 
             for (const newSerial of newSerialNumbers) {
               const existingSerial = await tx.itemSerial.findFirst({
@@ -3556,6 +3587,12 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
                 ) {
                   if (!validSerials.some((s) => s.id === existingSerial.id)) {
                     validSerials.push(existingSerial);
+                    if (existingSerial.batchId) {
+                      usedCountByBatch.set(
+                        existingSerial.batchId,
+                        (usedCountByBatch.get(existingSerial.batchId) || 0) + 1
+                      );
+                    }
                     continue;
                   }
                 }
@@ -3575,6 +3612,18 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
                 );
               }
 
+              const targetBatch = availableBatches.find(
+                (batch) => Number(batch.quantityAvailable) - (usedCountByBatch.get(batch.id) || 0) > 0
+              );
+
+              if (!targetBatch) {
+                throw new AppError(
+                  `Insufficient active batch quantity in source branch to register new serial "${newSerial}" for item ${transferItem.item.itemName}`,
+                  400,
+                  "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
+                );
+              }
+
               const createdSerial = await tx.itemSerial.create({
                 data: {
                   serialNumber: newSerial.trim(),
@@ -3587,6 +3636,7 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
                 },
               });
 
+              usedCountByBatch.set(targetBatch.id, (usedCountByBatch.get(targetBatch.id) || 0) + 1);
               validSerials.push(createdSerial);
             }
           }
