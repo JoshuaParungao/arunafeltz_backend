@@ -1161,6 +1161,32 @@ const recordSupplierPayment = async (receivingId, payload, actor) => {
   }
 
   return prisma.$transaction(async (tx) => {
+    const freshReceiving = await tx.purchaseReceiving.findUnique({
+      where: { id: receiving.id },
+      select: {
+        id: true,
+        status: true,
+        grandTotal: true,
+        amountPaid: true,
+      },
+    });
+
+    if (!freshReceiving || freshReceiving.status !== "POSTED") {
+      throw new AppError("Only posted purchase receivings can be paid", 400, "INVALID_RECEIVING_STATUS");
+    }
+
+    const txGrandTotal = Number(freshReceiving.grandTotal || 0);
+    const txPaid = Number(freshReceiving.amountPaid || 0);
+    const txRemainingBalance = Math.max(0, txGrandTotal - txPaid);
+
+    if (amount > txRemainingBalance + 0.01) {
+      throw new AppError(
+        `Payment amount (PHP ${amount.toFixed(2)}) exceeds remaining balance (PHP ${txRemainingBalance.toFixed(2)})`,
+        400,
+        "PAYMENT_EXCEEDS_BALANCE"
+      );
+    }
+
     let cashTxId = null;
     let cashBoxId = null;
 
@@ -1192,24 +1218,73 @@ const recordSupplierPayment = async (receivingId, payload, actor) => {
 
       cashBoxId = cashBox.id;
 
-      // Deduct cash box balance
-      await tx.cashBox.update({
-        where: { id: cashBox.id },
+      // Atomically deduct cash box balance (prevents concurrent overdrafts)
+      const deducted = await tx.cashBox.updateMany({
+        where: {
+          id: cashBox.id,
+          branchId: receiving.branchId,
+          status: "ACTIVE",
+          currentBalance: { gte: amount },
+        },
         data: {
           currentBalance: { decrement: amount },
         },
       });
 
+      if (deducted.count !== 1) {
+        throw new AppError(
+          `Insufficient balance in ${cashBox.name} or cash box is no longer active.`,
+          400,
+          "INSUFFICIENT_CASH_BOX_BALANCE"
+        );
+      }
+
+      const updatedCashBox = await tx.cashBox.findUnique({
+        where: { id: cashBox.id },
+        select: { currentBalance: true },
+      });
+      const balanceAfter = Number(updatedCashBox?.currentBalance ?? (boxBalance - amount));
+      const balanceBefore = balanceAfter + amount;
+
+      const txDate = new Date();
+      const datePart = `${txDate.getFullYear()}${String(txDate.getMonth() + 1).padStart(2, "0")}${String(txDate.getDate()).padStart(2, "0")}`;
+      const branchCode = receiving.branch?.code || "BR";
+      const cashPrefix = `CASH-${branchCode}-${datePart}-`;
+      const latestCashTx = await tx.cashTransaction.findFirst({
+        where: {
+          branchId: receiving.branchId,
+          transactionCode: { startsWith: cashPrefix },
+        },
+        orderBy: { transactionCode: "desc" },
+        select: { transactionCode: true },
+      });
+      let nextCashSeq = 1;
+      if (latestCashTx?.transactionCode) {
+        const parsedSeq = Number(latestCashTx.transactionCode.slice(cashPrefix.length));
+        if (Number.isInteger(parsedSeq) && parsedSeq > 0) {
+          nextCashSeq = parsedSeq + 1;
+        }
+      }
+      const transactionCode = `${cashPrefix}${String(nextCashSeq).padStart(4, "0")}`;
+
       // Record CASH_OUT store expense transaction
       const cashTx = await tx.cashTransaction.create({
         data: {
+          transactionCode,
           cashBoxId: cashBox.id,
+          branchId: receiving.branchId,
           type: "CASH_OUT",
-          amount,
+          status: "POSTED",
+          source: "MANUAL",
+          amount: amount.toFixed(2),
+          balanceBefore: balanceBefore.toFixed(2),
+          balanceAfter: balanceAfter.toFixed(2),
           description: `[EXPENSE: Supplier Payment / Delivery] Paid to ${receiving.supplier?.name || "Supplier"} for Delivery ${receiving.supplierDeliveryNo || receiving.receivingCode}`,
           referenceNo: payload.referenceNo || receiving.supplierInvoiceNo || receiving.supplierDeliveryNo || receiving.receivingCode,
+          sourceId: receiving.id,
+          sourceCode: receiving.receivingCode,
           createdById: actor.id,
-          transactionDate: payload.paymentDate ? new Date(payload.paymentDate) : new Date(),
+          transactionDate: payload.paymentDate ? new Date(payload.paymentDate) : txDate,
         },
       });
       cashTxId = cashTx.id;
@@ -1247,8 +1322,8 @@ const recordSupplierPayment = async (receivingId, payload, actor) => {
       },
     });
 
-    const newAmountPaid = currentPaid + amount;
-    const isFullyPaid = newAmountPaid >= currentGrandTotal - 0.01;
+    const newAmountPaid = txPaid + amount;
+    const isFullyPaid = newAmountPaid >= txGrandTotal - 0.01;
     const newPaymentStatus = isFullyPaid ? "PAID" : "PARTIALLY_PAID";
 
     const updatedReceiving = await tx.purchaseReceiving.update({
@@ -1295,7 +1370,7 @@ const recordSupplierPayment = async (receivingId, payload, actor) => {
     return {
       payment,
       receiving: updatedReceiving,
-      remainingBalance: Math.max(0, currentGrandTotal - newAmountPaid),
+      remainingBalance: Math.max(0, txGrandTotal - newAmountPaid),
     };
   });
 };
