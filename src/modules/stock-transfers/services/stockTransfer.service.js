@@ -3942,6 +3942,31 @@ const receiveStockTransfer = async (stockTransferId, payload = {}, actor) => {
   }
 
   return prisma.$transaction(async (tx) => {
+    const receiveClaim = await tx.stockTransfer.updateMany({
+      where: {
+        id: existingTransfer.id,
+        fulfillmentStatus: { in: ["IN_TRANSIT", "READY_FOR_PICKUP"] },
+      },
+      data: {
+        fulfillmentStatus: "RECEIVED",
+      },
+    });
+
+    if (receiveClaim.count !== 1) {
+      const latest = await tx.stockTransfer.findUnique({
+        where: { id: existingTransfer.id },
+        include: STOCK_TRANSFER_INCLUDE,
+      });
+      if (latest && latest.status === "POSTED" && latest.fulfillmentStatus === "RECEIVED") {
+        return latest;
+      }
+      throw new AppError(
+        "Stock transfer is already being received or is no longer eligible to receive",
+        409,
+        "INVALID_STATUS_TRANSITION"
+      );
+    }
+
     const fromBranch = await tx.branch.findUnique({
       where: { id: existingTransfer.fromBranchId },
       select: { id: true, code: true, name: true, status: true },
