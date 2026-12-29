@@ -14,6 +14,7 @@ const {
   saleIdParamSchema,
   appendSaleItemsSchema,
   swapSaleSerialSchema,
+  excludeTestSaleSchema,
 } = require("../validations/sale.validation");
 
 const router = express.Router();
@@ -62,6 +63,13 @@ router.patch(
   requirePermission(PERMISSIONS.MANAGE_SALES),
   validate(cancelSaleSchema),
   saleController.cancelSale
+);
+
+router.post(
+  "/:id/exclude-test",
+  requirePermission(PERMISSIONS.MANAGE_SALES),
+  validate(excludeTestSaleSchema),
+  saleController.excludeTestSale
 );
 
 router.post(

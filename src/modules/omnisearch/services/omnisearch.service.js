@@ -69,6 +69,7 @@ const executeOmnisearch = async (actor, { query = "", branchId: requestedBranchI
     prisma.itemSerial.findMany({
       where: {
         ...branchFilter,
+        isTestExcluded: false,
         OR: [
           { serialNumber: { contains: searchTerm, mode: "insensitive" } },
           { item: { itemCode: { contains: searchTerm, mode: "insensitive" } } },
@@ -127,6 +128,7 @@ const executeOmnisearch = async (actor, { query = "", branchId: requestedBranchI
     prisma.sale.findMany({
       where: {
         ...branchFilter,
+        isTestExcluded: false,
         OR: [
           { receiptCode: { contains: searchTerm, mode: "insensitive" } },
           ...(paddedCode ? [{ receiptCode: { contains: paddedCode, mode: "insensitive" } }] : []),
@@ -158,6 +160,7 @@ const executeOmnisearch = async (actor, { query = "", branchId: requestedBranchI
     prisma.quotation.findMany({
       where: {
         ...branchFilter,
+        isTestExcluded: false,
         OR: [
           { quotationCode: { contains: searchTerm, mode: "insensitive" } },
           ...(paddedCode ? [{ quotationCode: { contains: paddedCode, mode: "insensitive" } }] : []),

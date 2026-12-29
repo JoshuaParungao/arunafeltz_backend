@@ -1685,7 +1685,9 @@ const getSales = async (actor, query) => {
   const { page, limit, skip } = parsePagination(query);
   const branchId = resolveBranchFilterForRead(actor, query.branchId);
 
-  const where = {};
+  const where = {
+    isTestExcluded: false,
+  };
 
   if (branchId) {
     where.branchId = branchId;
@@ -2087,6 +2089,12 @@ const getSaleById = async (actor, saleId) => {
   });
 
   if (!sale) {
+    const error = new Error("SALE_NOT_FOUND");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (!sale || sale.isTestExcluded) {
     const error = new Error("SALE_NOT_FOUND");
     error.statusCode = 404;
     throw error;
@@ -2529,7 +2537,13 @@ const createSaleReturn = async (actor, saleId, payload) => {
       throw error;
     }
 
-    ensureCanAccessSaleBranch(actor, sale);
+    if (!sale || sale.isTestExcluded) {
+    const error = new Error("SALE_NOT_FOUND");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  ensureCanAccessSaleBranch(actor, sale);
 
     if (!["COMPLETED", "PARTIALLY_REFUNDED"].includes(sale.status)) {
       const error = new Error("SALE_NOT_RETURNABLE");
@@ -2909,7 +2923,13 @@ const createCreditAccountFromSale = async (actor, saleId, payload) => {
         throw error;
       }
 
-      ensureCanAccessSaleBranch(actor, sale);
+      if (!sale || sale.isTestExcluded) {
+    const error = new Error("SALE_NOT_FOUND");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  ensureCanAccessSaleBranch(actor, sale);
 
       if (sale.status !== "COMPLETED") {
         const error = new Error("SALE_NOT_CREDITABLE");
@@ -3053,7 +3073,13 @@ const cancelSale = async (actor, saleId, payload, database = prisma) => {
       throw error;
     }
 
-    ensureCanAccessSaleBranch(actor, sale);
+    if (!sale || sale.isTestExcluded) {
+    const error = new Error("SALE_NOT_FOUND");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  ensureCanAccessSaleBranch(actor, sale);
 
     if (!OWNER_ADMIN_ROLES.has(actor.role)) {
       const error = new Error("SALE_CANCEL_FORBIDDEN");
@@ -3727,6 +3753,263 @@ const swapSaleSerial = async (actor, saleId, { saleItemId, newSerialNumber, reas
   return result;
 };
 
+const excludeTestSale = async (actor, saleId, payload = {}) => {
+  if (actor?.role !== "SUPER_OWNER") {
+    throw new Error("ONLY_SUPER_OWNER_CAN_EXCLUDE_TEST");
+  }
+
+  const reason = String(payload?.reason || "Hidden test/sample entry").trim().slice(0, 500);
+  const now = new Date();
+
+  return prisma.$transaction(async (tx) => {
+    const sale = await tx.sale.findUnique({
+      where: { id: saleId },
+      include: {
+        items: {
+          select: {
+            id: true,
+            itemId: true,
+            batchId: true,
+            serialId: true,
+          },
+        },
+        creditAccount: { select: { id: true } },
+        returnRequests: { select: { id: true } },
+        warrantyClaims: { select: { id: true } },
+        incentives: { select: { id: true } },
+      },
+    });
+
+    if (!sale) {
+      throw new Error("SALE_NOT_FOUND");
+    }
+
+    if (sale.isTestExcluded) {
+      return {
+        saleId: sale.id,
+        receiptCode: sale.receiptCode,
+        alreadyExcluded: true,
+        quotationExcluded: false,
+        excludedBatchCount: 0,
+        excludedSerialCount: 0,
+        excludedMovementCount: 0,
+      };
+    }
+
+    if (sale.status !== "CANCELLED") {
+      throw new Error("ONLY_CANCELLED_SALE_CAN_BE_EXCLUDED");
+    }
+
+    if (
+      sale.creditAccount ||
+      sale.returnRequests.length > 0 ||
+      sale.warrantyClaims.length > 0 ||
+      sale.incentives.length > 0
+    ) {
+      throw new Error("TEST_EXCLUSION_BLOCKED_BY_LINKED_RECORDS");
+    }
+
+    await tx.sale.update({
+      where: { id: sale.id },
+      data: {
+        isTestExcluded: true,
+        testExcludedAt: now,
+        testExcludedReason: reason,
+        testExcludedById: actor.id,
+      },
+    });
+
+    // Exclude linked cancelled/draft quotation only if it has no other non-excluded sales
+    let quotationExcluded = false;
+    if (sale.quotationId) {
+      const linkedQuotation = await tx.quotation.findUnique({
+        where: { id: sale.quotationId },
+        select: { id: true, status: true, isTestExcluded: true },
+      });
+
+      if (
+        linkedQuotation &&
+        !linkedQuotation.isTestExcluded &&
+        ["CANCELLED", "DRAFT"].includes(linkedQuotation.status)
+      ) {
+        const otherActiveSales = await tx.sale.count({
+          where: {
+            quotationId: linkedQuotation.id,
+            id: { not: sale.id },
+            isTestExcluded: false,
+          },
+        });
+        if (otherActiveSales === 0) {
+          await tx.quotation.update({
+            where: { id: linkedQuotation.id },
+            data: {
+              isTestExcluded: true,
+              testExcludedAt: now,
+              testExcludedReason: reason,
+              testExcludedById: actor.id,
+            },
+          });
+          quotationExcluded = true;
+        }
+      }
+    }
+
+    const candidateBatchIds = Array.from(
+      new Set(sale.items.map((it) => it.batchId).filter(Boolean))
+    );
+    const candidateSerialIds = Array.from(
+      new Set(sale.items.map((it) => it.serialId).filter(Boolean))
+    );
+
+    const safeBatchIds = [];
+    for (const batchId of candidateBatchIds) {
+      const batch = await tx.inventoryBatch.findUnique({
+        where: { id: batchId },
+        select: {
+          id: true,
+          quantityAvailable: true,
+          _count: {
+            select: {
+              stockTransferItemsFrom: true,
+              transferDispatchAllocationsFrom: true,
+              transferAllocationsFrom: true,
+              transferAllocationsTo: true,
+            },
+          },
+        },
+      });
+      if (!batch) continue;
+      if (Number(batch.quantityAvailable || 0) !== 0) continue;
+      if (
+        batch._count.stockTransferItemsFrom > 0 ||
+        batch._count.transferDispatchAllocationsFrom > 0 ||
+        batch._count.transferAllocationsFrom > 0 ||
+        batch._count.transferAllocationsTo > 0
+      ) {
+        continue;
+      }
+
+      const otherSaleItemCount = await tx.saleItem.count({
+        where: {
+          batchId: batch.id,
+          sale: { isTestExcluded: false },
+        },
+      });
+      if (otherSaleItemCount > 0) continue;
+
+      safeBatchIds.push(batch.id);
+    }
+
+    const safeSerialIds = [];
+    for (const serialId of candidateSerialIds) {
+      const serial = await tx.itemSerial.findUnique({
+        where: { id: serialId },
+        select: {
+          id: true,
+          batchId: true,
+          _count: {
+            select: {
+              warrantyClaims: true,
+              returnItems: true,
+              stockTransferSerials: true,
+              supplierReturnItems: true,
+              replacementForSupplierReturnItems: true,
+            },
+          },
+        },
+      });
+      if (!serial) continue;
+      if (
+        serial._count.warrantyClaims > 0 ||
+        serial._count.returnItems > 0 ||
+        serial._count.stockTransferSerials > 0 ||
+        serial._count.supplierReturnItems > 0 ||
+        serial._count.replacementForSupplierReturnItems > 0
+      ) {
+        continue;
+      }
+      if (serial.batchId && !safeBatchIds.includes(serial.batchId)) continue;
+
+      const otherSaleSerialCount = await tx.saleItem.count({
+        where: {
+          serialId: serial.id,
+          sale: { isTestExcluded: false },
+        },
+      });
+      if (otherSaleSerialCount > 0) continue;
+
+      safeSerialIds.push(serial.id);
+    }
+
+    let excludedBatchCount = 0;
+    if (safeBatchIds.length > 0) {
+      const res = await tx.inventoryBatch.updateMany({
+        where: { id: { in: safeBatchIds }, isTestExcluded: false },
+        data: { isTestExcluded: true },
+      });
+      excludedBatchCount = res.count;
+    }
+
+    let excludedSerialCount = 0;
+    if (safeSerialIds.length > 0) {
+      const res = await tx.itemSerial.updateMany({
+        where: { id: { in: safeSerialIds }, isTestExcluded: false },
+        data: { isTestExcluded: true },
+      });
+      excludedSerialCount = res.count;
+    }
+
+    const movementOrClauses = [
+      { branchId: sale.branchId, referenceNo: sale.receiptCode },
+    ];
+    if (safeBatchIds.length > 0) {
+      movementOrClauses.push({ branchId: sale.branchId, batchId: { in: safeBatchIds } });
+    }
+    if (safeSerialIds.length > 0) {
+      movementOrClauses.push({ branchId: sale.branchId, serialId: { in: safeSerialIds } });
+    }
+
+    const movRes = await tx.inventoryMovement.updateMany({
+      where: {
+        isTestExcluded: false,
+        OR: movementOrClauses,
+      },
+      data: { isTestExcluded: true },
+    });
+
+    await createAuditLog(
+      {
+        actor,
+        branchId: sale.branchId,
+        action: "SALE_MARKED_AS_TEST_EXCLUDED",
+        entityType: "Sale",
+        entityId: sale.id,
+        description: `Cancelled test sale ${sale.receiptCode} hidden from app views (${reason})`,
+        metadata: {
+          saleId: sale.id,
+          receiptCode: sale.receiptCode,
+          quotationId: sale.quotationId,
+          quotationExcluded,
+          safeBatchIds,
+          safeSerialIds,
+          excludedMovementCount: movRes.count,
+          reason,
+        },
+      },
+      tx
+    );
+
+    return {
+      saleId: sale.id,
+      receiptCode: sale.receiptCode,
+      quotationExcluded,
+      excludedBatchCount,
+      excludedSerialCount,
+      excludedMovementCount: movRes.count,
+    };
+  });
+};
+
 module.exports = {
   createSale,
   appendSaleItems,
@@ -3736,6 +4019,7 @@ module.exports = {
   createCreditAccountFromSale,
   cancelSale,
   swapSaleSerial,
+  excludeTestSale,
   testInternals: {
     applyMarkupToBasePrice,
     buildQuotationConversionItems,

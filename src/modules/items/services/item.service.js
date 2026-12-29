@@ -85,6 +85,7 @@ const ITEM_SELECT = {
   inventoryBatches: {
     where: {
       status: "ACTIVE",
+      isTestExcluded: false,
     },
     select: {
       id: true,

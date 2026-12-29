@@ -260,6 +260,15 @@ const swapSaleSerialSchema = z.object({
   }),
 });
 
+const excludeTestSaleSchema = z.object({
+  params: z.object({
+    id: z.string().trim().min(1, "Sale ID is required").max(191),
+  }),
+  body: z.object({
+    reason: z.string().trim().max(500).optional(),
+  }).optional().default({}),
+});
+
 module.exports = {
   createSaleSchema,
   cancelSaleSchema,
@@ -269,4 +278,5 @@ module.exports = {
   saleIdParamSchema,
   appendSaleItemsSchema,
   swapSaleSerialSchema,
+  excludeTestSaleSchema,
 };

@@ -102,6 +102,9 @@ const handleSaleError = (error, res, next) => {
     CANNOT_APPEND_TO_SALE_IN_CURRENT_STATUS: [400, "Items can only be added to completed or partially refunded sales."],
     CANNOT_APPEND_TO_CREDIT_SALE: [400, "Cannot append items to a credit installment sale."],
     INSUFFICIENT_PAYMENT_FOR_ADDED_ITEMS: [400, "Payment amount is insufficient for the added items."],
+    ONLY_SUPER_OWNER_CAN_EXCLUDE_TEST: [403, "Only Super Owner can hide test entries."],
+    ONLY_CANCELLED_SALE_CAN_BE_EXCLUDED: [400, "Only cancelled sales can be hidden as test entries."],
+    TEST_EXCLUSION_BLOCKED_BY_LINKED_RECORDS: [409, "This sale has linked credit, return, warranty, or incentive records and cannot be hidden."],
   };
 
   if (knownErrors[error.message]) {
@@ -250,6 +253,24 @@ const swapSaleSerial = async (req, res, next) => {
   }
 };
 
+const excludeTestSale = async (req, res, next) => {
+  try {
+    const result = await saleService.excludeTestSale(
+      req.user,
+      req.params.id,
+      req.body
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Cancelled test sale hidden from app views successfully",
+      data: result,
+    });
+  } catch (error) {
+    return handleSaleError(error, res, next);
+  }
+};
+
 module.exports = {
   createSale,
   appendSaleItems,
@@ -259,4 +280,5 @@ module.exports = {
   createCreditAccountFromSale,
   cancelSale,
   swapSaleSerial,
+  excludeTestSale,
 };

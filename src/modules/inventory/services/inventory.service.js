@@ -179,6 +179,9 @@ const getInventoryOverview = async (actor, query) => {
           },
         },
         inventoryBatches: {
+          where: {
+            isTestExcluded: false,
+          },
           select: {
             id: true,
             batchCode: true,
@@ -194,6 +197,9 @@ const getInventoryOverview = async (actor, query) => {
           },
         },
         itemSerials: {
+          where: {
+            isTestExcluded: false,
+          },
           select: {
             id: true,
             status: true,
@@ -303,6 +309,7 @@ const getInventoryBatches = async (actor, query) => {
   const search = query.search ? String(query.search).trim() : "";
 
   const where = {
+    isTestExcluded: false,
     ...(branchId ? { branchId } : {}),
     ...(query.itemId ? { itemId: query.itemId } : {}),
     ...(query.status ? { status: query.status } : {}),
@@ -412,8 +419,16 @@ const getInventoryBatches = async (actor, query) => {
         },
         _count: {
           select: {
-            serials: true,
-            movements: true,
+            serials: {
+              where: {
+                isTestExcluded: false,
+              },
+            },
+            movements: {
+              where: {
+                isTestExcluded: false,
+              },
+            },
           },
         },
       },
@@ -436,6 +451,7 @@ const getInventorySerials = async (actor, query) => {
   const search = query.search ? String(query.search).trim() : "";
 
   const where = {
+    isTestExcluded: false,
     ...(branchId ? { branchId } : {}),
     ...(query.itemId ? { itemId: query.itemId } : {}),
     ...(query.batchId ? { batchId: query.batchId } : {}),
@@ -1535,6 +1551,7 @@ const getInventoryMovements = async (actor, query) => {
   const search = query.search ? String(query.search).trim() : "";
 
   const where = {
+    isTestExcluded: false,
     ...(branchId ? { branchId } : {}),
     ...(query.itemId ? { itemId: query.itemId } : {}),
     ...(query.batchId ? { batchId: query.batchId } : {}),

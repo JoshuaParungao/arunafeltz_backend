@@ -451,6 +451,10 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
     customerId: customer.id,
     branchId: customer.branchId,
   };
+  const nonTestHistoryWhere = {
+    ...historyWhere,
+    isTestExcluded: false,
+  };
 
   const [
     quotations,
@@ -466,7 +470,7 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
     warrantyClaimCount,
   ] = await prisma.$transaction([
     prisma.quotation.findMany({
-      where: historyWhere,
+      where: nonTestHistoryWhere,
       select: {
         id: true,
         quotationCode: true,
@@ -540,10 +544,10 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
       take: limit,
     }),
     prisma.quotation.count({
-      where: historyWhere,
+      where: nonTestHistoryWhere,
     }),
     prisma.sale.findMany({
-      where: historyWhere,
+      where: nonTestHistoryWhere,
       select: {
         id: true,
         receiptCode: true,
@@ -611,7 +615,7 @@ const getCustomerHistory = async (customerId, filters = {}, actor) => {
       take: limit,
     }),
     prisma.sale.count({
-      where: historyWhere,
+      where: nonTestHistoryWhere,
     }),
     prisma.creditAccount.findMany({
       where: historyWhere,

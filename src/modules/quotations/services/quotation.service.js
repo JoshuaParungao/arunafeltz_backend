@@ -581,6 +581,7 @@ const getQuotations = async (actor, query) => {
   const search = query.search ? String(query.search).trim() : "";
 
   const where = {
+    isTestExcluded: false,
     ...(branchId ? { branchId } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
@@ -748,6 +749,7 @@ const getQuotationById = async (actor, quotationId) => {
   const quotation = await prisma.quotation.findFirst({
     where: {
       id: quotationId,
+      isTestExcluded: false,
       ...(branchId ? { branchId } : {}),
     },
     include: {
