@@ -1859,19 +1859,10 @@ const getTransferSourceItems = async (
         branchId: fromBranch.id,
         itemId: sourceItem.id,
         status: "AVAILABLE",
-        batchId: {
-          not: null,
-        },
+        isTestExcluded: false,
         ...(transferItem.fromBatchId
           ? { batchId: transferItem.fromBatchId }
           : {}),
-        batch: {
-          is: {
-            branchId: fromBranch.id,
-            itemId: sourceItem.id,
-            status: "ACTIVE",
-          },
-        },
       },
       include: {
         batch: true,
@@ -1885,7 +1876,7 @@ const getTransferSourceItems = async (
 
     if (serials.length !== quantity) {
       throw new AppError(
-        "Serialized transfer requires enough available serials",
+        `Item "${sourceItem.itemName}" (${sourceItem.itemCode}) requires ${quantity} available serial(s), found ${serials.length}.`,
         400,
         "SERIAL_COUNT_MISMATCH"
       );
@@ -1926,44 +1917,90 @@ const getTransferSourceItems = async (
       });
     }
 
-    const allocationsByBatch = new Map();
+    const activeBatches = await tx.inventoryBatch.findMany({
+      where: {
+        branchId: fromBranch.id,
+        itemId: sourceItem.id,
+        status: "ACTIVE",
+        isTestExcluded: false,
+        quantityAvailable: { gt: 0 },
+        ...(transferItem.fromBatchId ? { id: transferItem.fromBatchId } : {}),
+      },
+      orderBy: [
+        { receivedAt: "asc" },
+        { createdAt: "asc" },
+        { batchCode: "asc" },
+      ],
+    });
 
-    for (const serial of serials) {
-      if (!serial.batch) {
-        throw new AppError(
-          "Serial is not linked to an active source batch",
-          400,
-          "SERIAL_BATCH_REQUIRED"
-        );
-      }
+    const totalActiveQuantity = activeBatches.reduce(
+      (sum, batch) => sum + Number(batch.quantityAvailable || 0),
+      0
+    );
 
-      const allocation = allocationsByBatch.get(serial.batch.id) || {
-        batch: serial.batch,
-        quantity: 0,
-        serials: [],
-      };
-
-      allocation.quantity += 1;
-      allocation.serials.push(serial);
-      allocationsByBatch.set(serial.batch.id, allocation);
-    }
-
-    const allocations = Array.from(allocationsByBatch.values());
-
-    if (
-      allocations.some(
-        (allocation) =>
-          Number(allocation.batch.quantityAvailable) < allocation.quantity
-      )
-    ) {
+    if (totalActiveQuantity < quantity) {
+      const scopeText = transferItem.fromBatchId ? "in the selected source batch" : "in active source batches";
       throw new AppError(
-        "Source batch quantity is lower than its available serial count",
+        `Insufficient stock for "${sourceItem.itemName}" (${sourceItem.itemCode}) ${scopeText}: available ${totalActiveQuantity}, required ${quantity}.`,
         400,
         "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
       );
     }
 
-    return allocations;
+    const activeBatchMap = new Map(activeBatches.map((batch) => [batch.id, batch]));
+    const remainingByBatch = new Map(
+      activeBatches.map((batch) => [batch.id, Math.floor(Number(batch.quantityAvailable || 0))])
+    );
+    const allocationsByBatch = new Map();
+    const overflowSerials = [];
+
+    const assignSerialToBatch = (serial, batch) => {
+      const allocation = allocationsByBatch.get(batch.id) || {
+        batch,
+        quantity: 0,
+        serials: [],
+      };
+      allocation.quantity += 1;
+      allocation.serials.push(serial);
+      allocationsByBatch.set(batch.id, allocation);
+      remainingByBatch.set(batch.id, (remainingByBatch.get(batch.id) || 0) - 1);
+    };
+
+    // Pass 1: Keep each serial on its own active batch while capacity remains
+    for (const serial of serials) {
+      const ownBatch = serial.batchId ? activeBatchMap.get(serial.batchId) : null;
+      if (ownBatch && (remainingByBatch.get(ownBatch.id) || 0) >= 1) {
+        assignSerialToBatch(serial, ownBatch);
+      } else {
+        overflowSerials.push(serial);
+      }
+    }
+
+    // Pass 2: Rebalance overflow or depleted-batch serials FIFO into active batches with remaining capacity
+    // Never rebalance out of an explicitly pinned fromBatchId.
+    if (overflowSerials.length > 0 && transferItem.fromBatchId) {
+      throw new AppError(
+        `Pinned source batch for "${sourceItem.itemName}" (${sourceItem.itemCode}) does not have enough capacity for ${quantity} serial(s). Available: ${totalActiveQuantity}.`,
+        400,
+        "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
+      );
+    }
+
+    for (const serial of overflowSerials) {
+      const fallbackBatch = activeBatches.find(
+        (batch) => (remainingByBatch.get(batch.id) || 0) >= 1
+      );
+      if (!fallbackBatch) {
+        throw new AppError(
+          `Insufficient stock for "${sourceItem.itemName}" (${sourceItem.itemCode}): available ${totalActiveQuantity}, required ${quantity}.`,
+          400,
+          "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
+        );
+      }
+      assignSerialToBatch(serial, fallbackBatch);
+    }
+
+    return Array.from(allocationsByBatch.values());
   }
 
   if (persistedTransferSerials.length > 0) {
@@ -2363,7 +2400,7 @@ const applyTransferAllocation = async (
         id: serial.id,
         branchId: fromBranch.id,
         itemId: sourceItem.id,
-        batchId: sourceBatch.id,
+        ...(serial.batchId ? { batchId: serial.batchId } : { batchId: null }),
         status: "AVAILABLE",
       },
       data: {
@@ -3158,18 +3195,25 @@ const updateStockTransferStatusById = async (stockTransferId, payload, actor) =>
                   branchId: existingTransfer.fromBranchId,
                   itemId: transferItem.itemId,
                   status: "ACTIVE",
+                  isTestExcluded: false,
                   quantityAvailable: { gt: 0 },
                   ...(transferItem.fromBatchId ? { id: transferItem.fromBatchId } : {}),
                 },
                 orderBy: [
                   { receivedAt: "asc" },
                   { createdAt: "asc" },
+                  { batchCode: "asc" },
                 ],
               });
 
-              if (availableBatches.length === 0) {
+              const totalAvailableStock = availableBatches.reduce(
+                (sum, batch) => sum + Number(batch.quantityAvailable || 0),
+                0
+              );
+
+              if (availableBatches.length === 0 || totalAvailableStock < quantity) {
                 throw new AppError(
-                  `No active inventory batch with available stock found for item ${transferItem.item.itemName} in source branch`,
+                  `Insufficient active stock for "${transferItem.item.itemName}" (${transferItem.item.itemCode || "NO-CODE"}): available ${totalAvailableStock}, required ${quantity}.`,
                   400,
                   "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
                 );
@@ -3541,18 +3585,25 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
                 branchId: existingTransfer.fromBranchId,
                 itemId: transferItem.itemId,
                 status: "ACTIVE",
+                isTestExcluded: false,
                 quantityAvailable: { gt: 0 },
                 ...(transferItem.fromBatchId ? { id: transferItem.fromBatchId } : {}),
               },
               orderBy: [
                 { receivedAt: "asc" },
                 { createdAt: "asc" },
+                { batchCode: "asc" },
               ],
             });
 
-            if (availableBatches.length === 0) {
+            const totalAvailableStock = availableBatches.reduce(
+              (sum, batch) => sum + Number(batch.quantityAvailable || 0),
+              0
+            );
+
+            if (availableBatches.length === 0 || totalAvailableStock < quantity) {
               throw new AppError(
-                `No active inventory batch with available stock found for item ${transferItem.item.itemName} in source branch`,
+                `Insufficient active stock for "${transferItem.item.itemName}" (${transferItem.item.itemCode || "NO-CODE"}): available ${totalAvailableStock}, required ${quantity}.`,
                 400,
                 "INSUFFICIENT_SOURCE_BATCH_QUANTITY"
               );
@@ -3855,6 +3906,7 @@ const dispatchStockTransfer = async (stockTransferId, payload = {}, actor) => {
           await tx.itemSerial.update({
             where: { id: serial.id },
             data: {
+              batchId: allocation.batch.id,
               status: "IN_TRANSIT",
               remarks: `In transit to ${toBranch.code} via ${existingTransfer.transferCode}`,
               updatedById: actor.id,
