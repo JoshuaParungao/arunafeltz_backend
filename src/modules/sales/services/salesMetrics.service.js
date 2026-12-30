@@ -425,7 +425,6 @@ const getSalesMetrics = async (actor, query = {}) => {
         grandTotal: true,
         amountPaid: true,
         serviceCharge: true,
-        paymentMethod: true,
         remarks: true,
         cashierId: true,
         cashier: {
