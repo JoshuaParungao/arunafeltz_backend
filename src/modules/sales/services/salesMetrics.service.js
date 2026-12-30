@@ -460,6 +460,7 @@ const getSalesMetrics = async (actor, query = {}) => {
             id: true,
             itemId: true,
             description: true,
+            itemNameSnapshot: true,
             quantity: true,
             unitPrice: true,
             lineTotal: true,
