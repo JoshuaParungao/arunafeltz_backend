@@ -2,6 +2,7 @@ const prisma = require("../config/prisma");
 const AppError = require("../utils/appError");
 const asyncHandler = require("../utils/asyncHandler");
 const { verifyToken } = require("../utils/jwt");
+const { isDemoReadOnlyUser, isMutatingMethod } = require("../utils/demoGuard");
 
 const SAFE_AUTH_USER_SELECT = {
   id: true,
@@ -95,7 +96,19 @@ const protect = asyncHandler(async (req, res, next) => {
     throw new AppError("Assigned branch is inactive", 403, "BRANCH_INACTIVE");
   }
 
-  req.user = user;
+  const demoReadOnly = isDemoReadOnlyUser(user);
+  req.user = {
+    ...user,
+    isDemoReadOnly: demoReadOnly,
+  };
+
+  if (demoReadOnly && isMutatingMethod(req.method)) {
+    throw new AppError(
+      "Demo account is view-only. Changes, transactions, and edits are disabled.",
+      403,
+      "DEMO_READ_ONLY"
+    );
+  }
 
   return next();
 });

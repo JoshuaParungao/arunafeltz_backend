@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const prisma = require("../../../config/prisma");
 const AppError = require("../../../utils/appError");
 const { signToken } = require("../../../utils/jwt");
+const { isDemoReadOnlyUser } = require("../../../utils/demoGuard");
 
 // A fixed non-user hash keeps unknown-account failures close to the cost of a
 // wrong password for a real account and reduces username timing enumeration.
@@ -109,7 +110,10 @@ const login = async ({ identifier, password }) => {
 
   return {
     token,
-    user: updatedUser,
+    user: {
+      ...updatedUser,
+      isDemoReadOnly: isDemoReadOnlyUser(updatedUser),
+    },
   };
 };
 

@@ -7,6 +7,15 @@ const backupController = require("../controllers/backup.controller");
 const router = express.Router();
 
 const requireBackupAdminRole = (req, res, next) => {
+  if (req.user?.isDemoReadOnly) {
+    return next(
+      new AppError(
+        "Demo account cannot access or download database backups.",
+        403,
+        "DEMO_READ_ONLY"
+      )
+    );
+  }
   const allowedRoles = ["SUPER_OWNER", "BRANCH_OWNER", "ADMIN"];
   if (!req.user || !allowedRoles.includes(req.user.role)) {
     return next(
