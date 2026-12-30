@@ -11,6 +11,7 @@ const {
   createCreditAccountSchema,
   createSaleReturnSchema,
   listSalesSchema,
+  salesMetricsSchema,
   saleIdParamSchema,
   appendSaleItemsSchema,
   swapSaleSerialSchema,
@@ -27,6 +28,13 @@ router.get(
   requirePermission(PERMISSIONS.VIEW_SALES),
   validate(listSalesSchema),
   saleController.getSales
+);
+
+router.get(
+  "/metrics",
+  requirePermission(PERMISSIONS.VIEW_SALES),
+  validate(salesMetricsSchema),
+  saleController.getSalesMetrics
 );
 
 router.get(

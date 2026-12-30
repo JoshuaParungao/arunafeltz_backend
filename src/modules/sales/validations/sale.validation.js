@@ -269,12 +269,39 @@ const excludeTestSaleSchema = z.object({
   }).optional().default({}),
 });
 
+const salesMetricsSchema = z.object({
+  query: z
+    .object({
+      branchId: z.string().trim().min(1).max(191).optional(),
+      status: z.enum(["COMPLETED", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED"]).optional(),
+      paymentStatus: z.enum(["PAID", "PARTIALLY_PAID", "UNPAID", "REFUNDED"]).optional(),
+      customerId: z.string().trim().min(1).max(191).optional(),
+      cashierId: z.string().trim().min(1).max(191).optional(),
+      priceTier: z
+        .union([
+          z.coerce.number().int().min(1).max(5),
+          z.string().trim().max(50),
+        ])
+        .optional(),
+      priceTiers: z.string().trim().max(50).optional(),
+      search: z.string().trim().max(100).optional(),
+      startDate: z.string().trim().optional(),
+      endDate: z.string().trim().optional(),
+      includeMarkup: z.union([z.boolean(), z.string().trim()]).optional(),
+      includeInterest: z.union([z.boolean(), z.string().trim()]).optional(),
+      categories: z.string().trim().max(100).optional(),
+      paymentMethods: z.string().trim().max(100).optional(),
+    })
+    .strict(),
+});
+
 module.exports = {
   createSaleSchema,
   cancelSaleSchema,
   createCreditAccountSchema,
   createSaleReturnSchema,
   listSalesSchema,
+  salesMetricsSchema,
   saleIdParamSchema,
   appendSaleItemsSchema,
   swapSaleSerialSchema,

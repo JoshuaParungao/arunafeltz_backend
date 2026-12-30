@@ -1,4 +1,5 @@
 const saleService = require("../services/sale.service");
+const salesMetricsService = require("../services/salesMetrics.service");
 
 const handleSaleError = (error, res, next) => {
   const knownErrors = {
@@ -272,11 +273,26 @@ const excludeTestSale = async (req, res, next) => {
   }
 };
 
+const getSalesMetrics = async (req, res, next) => {
+  try {
+    const metrics = await salesMetricsService.getSalesMetrics(req.user, req.query);
+
+    return res.status(200).json({
+      success: true,
+      message: "Sales metrics retrieved successfully",
+      data: metrics,
+    });
+  } catch (error) {
+    return handleSaleError(error, res, next);
+  }
+};
+
 module.exports = {
   createSale,
   appendSaleItems,
   createSaleReturn,
   getSales,
+  getSalesMetrics,
   getSaleById,
   createCreditAccountFromSale,
   cancelSale,
