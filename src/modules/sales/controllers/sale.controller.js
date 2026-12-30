@@ -160,7 +160,8 @@ const getSales = async (req, res, next) => {
       success: true,
       message: "Sales retrieved successfully",
       data: sales.data,
-      pagination: sales.pagination,
+      meta: sales.meta,
+      pagination: sales.meta,
     });
   } catch (error) {
     return handleSaleError(error, res, next);
